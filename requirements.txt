@@ -1,0 +1,4 @@
+numpy>=1.24
+scipy>=1.11        # scipy.optimize.milp (HiGHS) powers the stochastic MPC
+starlette>=0.37    # web backend (FastAPI's core, without the extra layer)
+uvicorn>=0.27      # ASGI server; no websockets extra needed, telemetry is SSE

@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Islanded Microgrid - CPS Console</title>
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+
+<header class="bar">
+  <div class="brand">
+    <span class="dot" id="link-dot"></span>
+    <h1>Islanded Microgrid <span>&middot; digital twin</span></h1>
+  </div>
+
+  <div class="clock">
+    <span id="clock">--</span>
+    <small id="weather">&nbsp;</small>
+  </div>
+
+  <div class="transport">
+    <button id="btn-play" class="primary">Run</button>
+    <button id="btn-step">Step</button>
+    <button id="btn-reset">Reset</button>
+    <label class="speed">
+      Speed
+      <input id="speed" type="range" min="0" max="4" step="1" value="2">
+      <span id="speed-label">1.0 s/h</span>
+    </label>
+  </div>
+</header>
+
+<main>
+  <!-- ------------------------------------------------ left: the physics -->
+  <section class="panel span2" id="flow-panel">
+    <div class="panel-head">
+      <h2>Power flow</h2>
+      <div class="chips">
+        <span class="chip" id="chip-mode">normal</span>
+        <span class="chip ghost" id="chip-method">&mdash;</span>
+      </div>
+    </div>
+
+    <svg id="flow" viewBox="0 0 760 300" preserveAspectRatio="xMidYMid meet">
+      <!-- links are drawn first so nodes sit on top -->
+      <g id="links" fill="none" stroke-linecap="round"></g>
+      <g id="nodes"></g>
+    </svg>
+
+    <div class="meters">
+      <div class="meter"><label>Battery</label><div class="bar-track"><div class="bar-fill soc" id="soc-fill"></div><div class="bar-mark" id="reserve-mark" title="reserve required by the safety filter"></div></div><output id="soc-text">--</output></div>
+      <div class="meter"><label>Fuel</label><div class="bar-track"><div class="bar-fill fuel" id="fuel-fill"></div></div><output id="fuel-text">--</output></div>
+    </div>
+  </section>
+
+  <!-- ------------------------------------------------ right: comparison -->
+  <section class="panel" id="kpi-panel">
+    <div class="panel-head"><h2>Outcome so far</h2></div>
+    <table class="kpi">
+      <thead><tr><th></th><th id="name-a">baseline</th><th id="name-b">CPS stack</th></tr></thead>
+      <tbody id="kpi-body"></tbody>
+    </table>
+    <p class="hint" id="kpi-hint"></p>
+  </section>
+
+  <!-- ------------------------------------------------ charts -->
+  <section class="panel span2">
+    <div class="panel-head">
+      <h2>State of charge &amp; lost load</h2>
+      <span class="legend">
+        <i class="swatch a"></i>baseline
+        <i class="swatch b"></i>CPS stack
+        <i class="swatch u"></i>unserved
+        <i class="swatch s"></i>shed
+      </span>
+    </div>
+    <canvas id="chart-soc" height="190"></canvas>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><h2>Safety barrier</h2></div>
+    <dl class="readout">
+      <dt>margin h(x)</dt><dd id="safety-margin">--</dd>
+      <dt>reserve required</dt><dd id="safety-required">--</dd>
+      <dt>last action</dt><dd id="safety-reason" class="wrap">no intervention</dd>
+      <dt>interventions</dt><dd id="safety-count">0</dd>
+    </dl>
+    <div class="panel-head mt"><h2>Estimator &amp; detector</h2></div>
+    <dl class="readout">
+      <dt>believed SOC</dt><dd id="est-soc">--</dd>
+      <dt>true SOC</dt><dd id="est-true">--</dd>
+      <dt>CUSUM</dt><dd><div class="bar-track thin"><div class="bar-fill cusum" id="cusum-fill"></div></div></dd>
+      <dt>verdict</dt><dd id="est-verdict" class="wrap">consistent</dd>
+    </dl>
+  </section>
+
+  <section class="panel span2">
+    <div class="panel-head">
+      <h2>Forecast ensemble &amp; plan</h2>
+      <span class="legend">
+        <i class="swatch r"></i>renewable p10&ndash;p90
+        <i class="swatch l"></i>load
+        <i class="swatch k"></i>reserve floor
+        <i class="swatch p"></i>planned SOC
+      </span>
+    </div>
+    <canvas id="chart-forecast" height="190"></canvas>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><h2>Runtime verification</h2></div>
+    <ul class="stl" id="stl-list"></ul>
+  </section>
+
+  <!-- ------------------------------------------------ events + config -->
+  <section class="panel span3" id="event-panel">
+    <div class="panel-head">
+      <h2>Inject a disturbance</h2>
+      <button id="btn-clear" class="link">clear all</button>
+    </div>
+    <div class="event-grid">
+      <div class="event-col">
+        <h3>Physical <small>changes the world</small></h3>
+        <div class="buttons" id="events-physical"></div>
+      </div>
+      <div class="event-col">
+        <h3>Cyber <small>changes only what the controller is told</small></h3>
+        <div class="buttons" id="events-cyber"></div>
+      </div>
+      <div class="event-col">
+        <h3>Studied stack</h3>
+        <div class="config">
+          <label>Forecaster<select id="cfg-forecaster"></select></label>
+          <label>Controller<select id="cfg-controller"></select></label>
+          <label class="check"><input type="checkbox" id="cfg-safety" checked> safety filter</label>
+        </div>
+      </div>
+    </div>
+    <div class="active" id="active-events"></div>
+  </section>
+</main>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
