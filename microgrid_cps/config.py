@@ -74,6 +74,13 @@ class ControlSpec:
     # MPC may spend only horizon/fuel_reserve_hours of it per solve
     reserve_quantile: float = 0.10  # worst-case renewable quantile for backup
     load_quantile: float = 0.90  # worst-case load quantile for backup
+    # Part 3: extra reserve against SOC errors the detector cannot see.
+    # none  - h >= 0 on the estimate (original behaviour)
+    # tight - h >= K (delta N + tau) + 3 sigma, the worst error a CUSUM-stealthy
+    #         attack can build in N steps (see safety.undetectable_error_kwh)
+    # naive - h >= delta N + tau, the looser hand-derived version
+    attack_margin: str = "none"
+    attack_window_steps: int = 24  # N_max: longest stealthy attack covered
 
 
 @dataclass

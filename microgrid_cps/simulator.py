@@ -25,7 +25,7 @@ import numpy as np
 
 from .config import Config
 from .control import SafetyFilter, backup_energy_kwh, build_controller
-from .control.safety import SafetyReport
+from .control.safety import SafetyReport, undetectable_error_kwh
 from .data import Dataset, synthesize
 from .estimator import EnergyEstimator
 from .events import CATALOG, EventBook
@@ -133,7 +133,10 @@ class Stack:
         # 5. what we decide
         view = self.plant.view(estimate.soc_kwh)
         action = self.controller.decide(view, ensemble.reduce(cfg.control.n_scenarios, self.rng), backup)
-        report = SafetyReport(margin_kwh=estimate.soc_kwh - backup[0], required_kwh=backup[0])
+        delta = undetectable_error_kwh(cfg)  # already inside backup; report it apart
+        report = SafetyReport(
+            margin_kwh=estimate.soc_kwh - backup[0], required_kwh=backup[0] - delta, attack_margin_kwh=delta
+        )
         if self.safety is not None:
             action, report = self.safety.apply(action, view, ensemble, backup)
 
@@ -204,6 +207,7 @@ class Stack:
                 "reason": report.reason,
                 "margin_kwh": round(report.margin_kwh, 2),
                 "required_kwh": round(report.required_kwh, 2),
+                "attack_margin_kwh": round(report.attack_margin_kwh, 2),
                 "forced_diesel": report.forced_diesel,
                 "forced_shed_kw": round(report.forced_shed_kw, 2),
             },

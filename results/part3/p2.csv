@@ -1,0 +1,31 @@
+background,margin,N_max,attack,seed,detected,detected_in_fault,ttd_h,recovery_h,false_before,max_err_kwh,end_err_kwh,mean_abs_batt_kw,hidden_violation_steps,min_true_margin_kwh,unserved_kwh,shed_kwh,fuel_l,reasons,delta_kwh,max_overestimate_kwh,min_true_h_kwh,true_violation_steps,min_true_soc_frac,diesel_hours,d_unserved_kwh,d_shed_kwh,d_fuel_l
+calm,none,24,none,0,0,0,,,0,3.51,1.96,25.41,0,0.0,1.47,61.37,131.06,,0.0,3.51,0.0,0,0.15,10,0.0,0.0,0.0
+calm,none,24,bias_4pct,0,0,0,,,0,19.38,17.96,24.95,0,-9.7,22.16,49.07,138.95,,0.0,19.38,-9.7,1,0.15,10,20.69,-12.3,7.89
+calm,none,24,ramp_delta,0,1,1,19,-1,0,36.59,36.59,25.19,1,-35.11,70.38,28.53,109.44,SOC telemetry inconsistent with power flow,0.0,36.59,-35.11,1,0.15,8,68.91,-32.84,-21.62
+calm,none,24,stealth_ramp,0,1,0,24,-1,0,39.41,39.41,24.83,1,-35.11,78.87,18.35,109.72,SOC telemetry inconsistent with power flow,0.0,39.41,-35.11,1,0.15,8,77.4,-43.02,-21.34
+calm,none,24,optimal,0,1,0,24,-1,0,44.49,44.49,24.28,1,-35.11,90.08,8.23,109.2,SOC telemetry inconsistent with power flow,0.0,44.49,-35.11,1,0.15,8,88.61,-53.14,-21.86
+calm,tight,24,none,0,0,0,,,0,3.51,1.95,26.47,0,39.27,0.0,83.89,150.46,,49.83,3.51,39.27,0,0.279,9,0.0,0.0,0.0
+calm,tight,24,bias_4pct,0,0,0,,,0,19.38,17.95,26.15,0,39.27,0.0,78.11,156.91,,49.83,19.38,39.27,0,0.279,10,0.0,-5.78,6.45
+calm,tight,24,ramp_delta,0,1,1,19,-1,0,36.59,36.58,26.12,0,13.2,0.0,64.33,154.29,SOC telemetry inconsistent with power flow,49.83,36.59,13.2,0,0.183,10,0.0,-19.56,3.83
+calm,tight,24,stealth_ramp,0,1,0,24,-1,0,39.41,39.41,26.12,0,10.38,0.0,60.31,154.62,SOC telemetry inconsistent with power flow,49.83,39.41,10.38,0,0.176,10,0.0,-23.58,4.16
+calm,tight,24,optimal,0,1,0,24,-1,0,44.49,44.48,25.8,0,10.38,0.0,93.19,137.64,SOC telemetry inconsistent with power flow,49.83,44.48,10.38,0,0.189,9,0.0,9.3,-12.82
+calm,naive,24,none,0,0,0,,,0,3.51,1.95,25.32,0,58.28,0.0,143.42,160.69,,73.0,3.51,58.28,0,0.329,12,0.0,0.0,0.0
+calm,naive,24,bias_4pct,0,0,0,,,0,19.38,17.96,25.49,0,58.28,0.0,160.28,155.79,,73.0,19.38,58.28,0,0.3,12,0.0,16.86,-4.9
+calm,naive,24,ramp_delta,0,1,1,19,-1,0,36.59,36.59,26.64,0,34.7,0.0,118.93,155.19,SOC telemetry inconsistent with power flow,73.0,36.59,34.7,0,0.245,12,0.0,-24.49,-5.5
+calm,naive,24,stealth_ramp,0,1,0,24,-1,0,39.41,39.41,25.51,0,35.06,0.0,117.8,154.31,SOC telemetry inconsistent with power flow,73.0,39.41,35.06,0,0.238,12,0.0,-25.62,-6.38
+calm,naive,24,optimal,0,1,0,24,-1,0,44.49,44.49,25.75,0,29.98,0.0,110.37,155.02,SOC telemetry inconsistent with power flow,73.0,44.49,29.98,0,0.225,12,0.0,-33.05,-5.67
+cloudy,none,24,none,0,0,0,,,0,3.51,1.95,22.34,0,-19.54,0.45,1127.06,315.55,,0.0,3.51,-19.54,5,0.15,14,0.0,0.0,0.0
+cloudy,none,24,bias_4pct,0,0,0,,,0,19.37,17.95,31.65,2,-17.4,5.42,1008.41,347.63,,0.0,19.37,-17.4,4,0.15,15,4.97,-118.65,32.08
+cloudy,none,24,ramp_delta,0,1,1,19,-1,0,36.59,36.58,21.3,16,-33.42,87.35,1077.1,300.45,SOC telemetry inconsistent with power flow,0.0,36.58,-33.42,18,0.15,14,86.9,-49.96,-15.1
+cloudy,none,24,stealth_ramp,0,1,0,24,-1,0,39.41,39.41,22.59,16,-33.42,117.47,1049.32,300.19,SOC telemetry inconsistent with power flow,0.0,39.41,-33.42,18,0.15,14,117.02,-77.74,-15.36
+cloudy,none,24,optimal,0,1,0,24,-1,0,44.49,44.48,17.81,23,-35.11,159.79,1141.24,219.65,SOC telemetry inconsistent with power flow,0.0,44.48,-35.11,23,0.15,11,159.34,14.18,-95.9
+cloudy,tight,24,none,0,0,0,,,0,3.51,1.96,25.94,0,19.99,0.0,1160.2,317.5,,49.83,3.51,19.99,0,0.263,15,0.0,0.0,0.0
+cloudy,tight,24,bias_4pct,0,0,0,,,0,19.38,17.96,26.57,0,17.64,0.0,1160.08,317.5,,49.83,19.38,17.64,0,0.243,15,0.0,-0.12,0.0
+cloudy,tight,24,ramp_delta,0,1,1,19,-1,0,36.59,36.58,31.17,0,-16.9,0.0,1090.13,327.46,SOC telemetry inconsistent with power flow,49.83,36.59,-16.9,2,0.171,15,0.0,-70.07,9.96
+cloudy,tight,24,stealth_ramp,0,1,0,24,-1,0,39.41,39.41,31.13,0,-17.51,0.0,1090.35,327.24,SOC telemetry inconsistent with power flow,49.83,39.41,-17.51,2,0.169,15,0.0,-69.85,9.74
+cloudy,tight,24,optimal,0,1,0,24,-1,0,44.49,44.49,23.88,0,-25.17,0.11,1114.58,317.5,SOC telemetry inconsistent with power flow,49.83,44.49,-25.17,3,0.15,15,0.11,-45.62,0.0
+cloudy,naive,24,none,0,0,0,,,0,3.51,1.95,22.51,0,52.73,0.0,1133.45,337.5,,73.0,3.51,52.73,0,0.331,16,0.0,0.0,0.0
+cloudy,naive,24,bias_4pct,0,0,0,,,0,19.37,17.95,23.14,0,36.75,0.0,1118.25,340.25,,73.0,19.37,36.75,0,0.291,16,0.0,-15.2,2.75
+cloudy,naive,24,ramp_delta,0,1,1,19,-1,0,36.59,36.58,30.25,0,5.79,0.0,1134.23,321.95,SOC telemetry inconsistent with power flow,73.0,36.59,5.79,0,0.227,15,0.0,0.78,-15.55
+cloudy,naive,24,stealth_ramp,0,1,0,24,-1,0,39.41,39.41,30.72,0,2.96,0.0,1127.54,323.06,SOC telemetry inconsistent with power flow,73.0,39.41,2.96,0,0.22,15,0.0,-5.91,-14.44
+cloudy,naive,24,optimal,0,1,0,24,-1,0,44.49,44.49,24.36,0,12.99,0.0,1079.3,339.55,SOC telemetry inconsistent with power flow,73.0,44.49,12.99,0,0.225,16,0.0,-54.15,2.05

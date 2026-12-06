@@ -30,8 +30,51 @@ from ..forecast import Scenarios
 from ..plant import Action, PlantView
 
 
+def steady_state_gain(cfg: Config) -> tuple[float, float]:
+    """Steady-state Kalman gain K and posterior variance P of the SOC estimator."""
+    q, r = cfg.detector.process_var, cfg.detector.measurement_var
+    p_pred = 0.5 * (q + np.sqrt(q * q + 4.0 * q * r))
+    gain = p_pred / (p_pred + r)
+    return float(gain), float((1.0 - gain) * p_pred)
+
+
+def undetectable_error_kwh(cfg: Config, steps: int | None = None, bound: str | None = None) -> float:
+    """Worst over-estimate of stored energy an attacker can build without an alarm.
+
+    With an exact battery-power model the estimation error obeys
+    ``e_t = e_{t-1} + K nu_t`` (``nu`` the innovation), and as long as the
+    upper CUSUM stays below its threshold, ``sum(nu_t - delta) <= tau`` over any
+    window.  Hence after ``N`` steps
+
+        e_N <= e_0 + K (delta N + tau),
+
+    and an attacker who controls the reported SOC attains it.  ``e_0`` is the
+    healthy filter error when the attack starts, covered with 3 sigma.  The
+    bound grows without limit in ``N`` - a drift slower than ``K delta`` per step
+    is indistinguishable from noise - so ``N`` must be an assumed maximum attack
+    length (``control.attack_window_steps``).  It holds only for attacks that
+    never raise an alarm.
+    """
+    bound = bound or cfg.control.attack_margin
+    n = cfg.control.attack_window_steps if steps is None else steps
+    d = cfg.detector
+    if bound == "none":
+        return 0.0
+    if bound == "naive":
+        return d.cusum_drift_kwh * n + d.cusum_threshold
+    if bound == "tight":
+        gain, p_post = steady_state_gain(cfg)
+        return gain * (d.cusum_drift_kwh * n + d.cusum_threshold) + 3.0 * float(np.sqrt(p_post))
+    raise KeyError(f"unknown attack_margin {bound!r}; known: none, tight, naive")
+
+
 def backup_energy_kwh(scenarios: Scenarios, cfg: Config) -> np.ndarray:
-    """Energy the battery must retain at each step of the horizon, in kWh."""
+    """Energy the *estimate* must show at each step of the horizon, in kWh.
+
+    This is the physical ride-through requirement plus, when
+    ``control.attack_margin`` is set, the undetectable-error allowance - so
+    the MPC reserve and the safety filter are tightened together.
+    """
     dt, b = cfg.sim.dt_hours, cfg.battery
     ride_through = cfg.diesel.start_delay_steps + 1  # commit, then deliver
 
@@ -42,15 +85,17 @@ def backup_energy_kwh(scenarios: Scenarios, cfg: Config) -> np.ndarray:
 
     padded = np.concatenate([deficit, np.repeat(deficit[-1:], ride_through)])
     window = np.array([padded[t : t + ride_through].sum() for t in range(scenarios.horizon)])
-    return b.soc_min * b.capacity_kwh + window * dt / b.eta_discharge
+    physical = b.soc_min * b.capacity_kwh + window * dt / b.eta_discharge
+    return physical + undetectable_error_kwh(cfg)
 
 
 @dataclass
 class SafetyReport:
     intervened: bool = False
     reason: str = ""
-    margin_kwh: float = 0.0  # h(x) = stored energy - required backup
-    required_kwh: float = 0.0
+    margin_kwh: float = 0.0  # h(x) = estimated energy - required backup - attack margin
+    required_kwh: float = 0.0  # physical requirement only, comparable with the true SOC
+    attack_margin_kwh: float = 0.0  # allowance for undetectable estimation error
     forced_diesel: bool = False
     forced_shed_kw: float = 0.0
 
@@ -67,13 +112,18 @@ class SafetyFilter:
 
         # While the genset is already carrying load there is nothing to ride
         # through, so only the hard SOC floor applies.
+        # ``backup`` already carries the attack margin; the hard SOC floor must
+        # carry it too, or a running genset would let an over-reported SOC
+        # walk the true one below the floor.
+        delta = undetectable_error_kwh(cfg)
+        hard_floor = cfg.battery.soc_min * cfg.battery.capacity_kwh + delta
         running = self._diesel_ready(view, action)
-        required_now = cfg.battery.soc_min * cfg.battery.capacity_kwh if running else backup[0]
+        required_now = hard_floor if running else backup[0]
         floor = required_now if running else (backup[1] if len(backup) > 1 else backup[0])
 
         margin = view.soc_kwh - required_now
         required_next = floor + (1.0 - cfg.control.cbf_alpha) * max(margin, 0.0)
-        report = SafetyReport(margin_kwh=margin, required_kwh=required_now)
+        report = SafetyReport(margin_kwh=margin, required_kwh=required_now - delta, attack_margin_kwh=delta)
 
         # The battery is the slack unit, so the worst credible draw on it is
         # whatever the load asks for that the renewables and genset cannot cover.
@@ -102,7 +152,6 @@ class SafetyFilter:
         # 2) last resort - shed only if the *hard* floor is at risk this step.
         #    Missing the ride-through margin is a warning; emptying the battery
         #    below its floor is the thing load shedding exists to prevent.
-        hard_floor = cfg.battery.soc_min * cfg.battery.capacity_kwh
         hard_allowed_kw = max((view.soc_kwh - hard_floor) * eta_d / dt, 0.0)
         deficit_kw = min(deficit_kw, draw_kw - hard_allowed_kw)
         if deficit_kw > 1e-6:

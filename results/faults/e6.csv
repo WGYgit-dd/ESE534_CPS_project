@@ -1,0 +1,11 @@
+bias_pct,seed,cusum_at_end_of_fault,alarm_hours_after_fault,detected,detected_in_fault,ttd_h,recovery_h,false_before,max_err_kwh,end_err_kwh,mean_abs_batt_kw,hidden_violation_steps,min_true_margin_kwh,unserved_kwh,shed_kwh,fuel_l,reasons
+10,0,210.5,240,1,1,0,-1,0,2.4,2.4,34.18,2,-41.84,1648.93,0.0,400.0,SOC telemetry inconsistent with power flow
+10,1,227.0,82,1,1,0,82,0,0.29,0.28,15.21,0,-29.09,21.81,0.0,373.96,SOC telemetry inconsistent with power flow
+10,2,234.6,233,1,1,0,233,0,1.07,1.07,1.61,0,-35.9,339.79,0.0,399.99,SOC telemetry inconsistent with power flow
+10,3,228.96,233,1,1,0,233,0,1.12,1.11,24.11,0,-39.75,1565.79,0.0,400.9,SOC telemetry inconsistent with power flow
+10,4,201.04,240,1,1,0,-1,0,3.04,3.03,36.94,1,-41.85,879.03,0.0,400.11,SOC telemetry inconsistent with power flow
+35,0,794.15,240,1,1,0,-1,0,2.4,2.4,34.18,2,-41.84,1648.93,0.0,400.0,SOC telemetry inconsistent with power flow
+35,1,827.0,240,1,1,0,-1,0,0.29,0.28,15.21,0,-23.21,9.7,0.0,384.0,SOC telemetry inconsistent with power flow
+35,2,834.6,240,1,1,0,-1,0,1.07,1.07,1.61,0,-35.9,339.79,0.0,399.99,SOC telemetry inconsistent with power flow
+35,3,828.96,240,1,1,0,-1,0,1.12,1.11,24.11,0,-39.75,1565.79,0.0,400.9,SOC telemetry inconsistent with power flow
+35,4,801.04,240,1,1,0,-1,0,3.04,3.03,36.94,1,-41.85,879.03,0.0,400.11,SOC telemetry inconsistent with power flow

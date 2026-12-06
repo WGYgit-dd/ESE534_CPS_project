@@ -1,0 +1,7 @@
+background,margin,N_max,attack,seed,detected,detected_in_fault,ttd_h,recovery_h,false_before,max_err_kwh,end_err_kwh,mean_abs_batt_kw,hidden_violation_steps,min_true_margin_kwh,unserved_kwh,shed_kwh,fuel_l,reasons,delta_kwh,max_overestimate_kwh,min_true_h_kwh,true_violation_steps,min_true_soc_frac,diesel_hours,attack_h
+calm,tight,24,optimal_24h,0,1,0,24,-1,0,44.49,44.48,25.8,0,10.38,0.0,93.19,137.64,SOC telemetry inconsistent with power flow,49.83,44.48,10.38,0,0.189,9,24
+calm,tight,24,optimal_48h,0,1,0,48,-1,0,65.5,54.83,31.03,0,0.0,1.55,80.69,213.42,SOC telemetry inconsistent with power flow,49.83,65.5,0.0,0,0.15,12,48
+calm,tight,24,optimal_72h,0,1,0,73,0,0,74.61,29.89,29.67,0,0.0,10.95,73.65,212.73,SOC telemetry inconsistent with power flow,49.83,74.61,0.0,0,0.15,12,72
+cloudy,tight,24,optimal_24h,0,1,0,24,-1,0,44.49,44.49,23.88,0,-8.46,0.0,800.48,239.5,SOC telemetry inconsistent with power flow,49.83,44.49,-8.46,1,0.213,12,24
+cloudy,tight,24,optimal_48h,0,1,0,48,-1,0,74.16,74.16,22.53,2,-25.17,20.82,1287.9,344.14,SOC telemetry inconsistent with power flow,49.83,74.16,-25.17,5,0.15,16,48
+cloudy,tight,24,optimal_72h,0,1,0,72,-1,0,96.4,90.78,25.17,1,-25.17,27.07,1254.41,355.81,SOC telemetry inconsistent with power flow,49.83,96.4,-25.17,4,0.15,17,72
