@@ -76,6 +76,7 @@ def main() -> None:
     history = slice(t - cfg.sim.history, t)
     ctx = ForecastContext(
         t=t,
+        hour_of_year=float(full.hour_of_year[t]),
         horizon=cfg.control.horizon,
         dt_hours=cfg.sim.dt_hours,
         pv_history=full.pv_kw[history],
@@ -83,6 +84,7 @@ def main() -> None:
         load_history=full.load_kw[history],
         clearsky_kw=full.clearsky_kw[t : t + cfg.control.horizon],
         clearsky_history=full.clearsky_kw[history],
+        history_last_step=t - 1,
         weather=full.weather_forecast(t, cfg.control.horizon),
         pv_capacity_kw=cfg.site.pv_kw,
         wind_capacity_kw=cfg.site.wind_kw,

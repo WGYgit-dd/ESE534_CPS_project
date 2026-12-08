@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rye shortage · simulation replay</title>
+  <link rel="stylesheet" href="/static/rye_replay.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div>
+        <div class="eyebrow"><span class="live-dot"></span> HISTORICAL DATA · SIMULATED PLANT</div>
+        <h1>Rye shortage replay</h1>
+        <p id="event-range">Loading the selected 72-hour event…</p>
+      </div>
+      <div class="method-picker">
+        <label for="method">Controller</label>
+        <select id="method">
+          <option value="rule">Rule-based</option>
+          <option value="mpc_copula">MPC + Copula</option>
+          <option value="mpc_copula_safety">MPC + Copula + Safety</option>
+          <option value="mpc_diffusion">MPC + Diffusion</option>
+          <option value="mpc_diffusion_safety" selected>MPC + Diffusion + Safety</option>
+        </select>
+      </div>
+    </header>
+
+    <section class="stage">
+      <canvas id="frame" width="1280" height="720" aria-label="Animated Rye microgrid simulation replay"></canvas>
+    </section>
+
+    <section class="controls">
+      <button id="play" class="primary">▶ Play</button>
+      <button id="step-back" aria-label="Previous hour">−1 h</button>
+      <button id="step-forward" aria-label="Next hour">+1 h</button>
+      <input id="scrub" type="range" min="0" max="71" value="0" aria-label="Simulation hour">
+      <output id="hour-label">Hour 1 / 72</output>
+      <label class="speed-control">Speed
+        <select id="speed">
+          <option value="1000">1×</option>
+          <option value="500" selected>2×</option>
+          <option value="250">4×</option>
+        </select>
+      </label>
+      <button id="record" class="record">● Record all 5 videos</button>
+    </section>
+    <p id="status" class="status">Loading Rye simulation logs…</p>
+    <footer>Rye PV, wind, and load are historical observations; battery SOC, generator, fuel, and served-load traces are simulated. Critical/non-critical demand uses the existing 35% simulator split. Forecast bands show the selected model's logged p10–p90 and p50 for the next 24 hours; future realized observations are not plotted. Safety margin h is labeled as estimated pre-step or true-state evaluation and uses kWh; SOC uses %. Constraint violations and infeasibility remain marked. Solar availability is PV ÷ clear-sky PV during daylight. Cloud is not directly observed: “estimated solar condition” is a PV/clear-sky proxy, and MET cloud is an archived forecast.</footer>
+  </main>
+  <script src="/static/rye_replay.js"></script>
+</body>
+</html>

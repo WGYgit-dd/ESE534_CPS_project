@@ -14,6 +14,7 @@ thread and the event loop stays free to serve the stream.
 from __future__ import annotations
 
 import asyncio
+import csv
 import json
 from contextlib import asynccontextmanager
 from dataclasses import asdict
@@ -32,13 +33,36 @@ from .forecast import NAMES as FORECASTERS
 from .simulator import Simulation, StackSpec, default_specs
 
 WEB_DIR = Path(__file__).resolve().parents[1] / "web"
+REPLAY_DIR = Path(__file__).resolve().parents[1] / "results" / "rye_closed_loop"
+REPLAY_METHODS = {
+    "rule": ("Rule-based", "rule_hourly.csv"),
+    "mpc_copula": ("MPC + Copula", "mpc_copula_hourly.csv"),
+    "mpc_copula_safety": ("MPC + Copula + Safety", "mpc_copula_safety_hourly.csv"),
+    "mpc_diffusion": ("MPC + Diffusion", "mpc_diffusion_hourly.csv"),
+    "mpc_diffusion_safety": ("MPC + Diffusion + Safety", "mpc_diffusion_safety_hourly.csv"),
+}
+
+# The console's forecaster budget, deliberately smaller than the evaluation's
+# (Config defaults: 60 samples, full 100-step chain).  The convergence sweep in
+# scripts/diagnose_diffusion_rye.py shows CRPS within ~2% at 20 samples / 50
+# steps, and each step is ~6x cheaper, which keeps the animation fluid.
+DEMO_ENSEMBLE = 20
+DEMO_DENOISE_STEPS = 50
+DEMO_FORECASTER = "diffusion"
 
 
 class Runner:
     """Owns the simulation and fans telemetry out to connected browsers."""
 
-    def __init__(self, cfg: Config | None = None):
+    def __init__(self, cfg: Config | None = None, ensemble: int = DEMO_ENSEMBLE,
+                 denoise_steps: int | None = DEMO_DENOISE_STEPS):
         self.cfg = cfg or Config()
+        if cfg is None:
+            # The interactive demo must visibly exercise the learned forecaster;
+            # the general-purpose Config default remains the copula baseline.
+            self.cfg.control.forecaster = DEMO_FORECASTER
+        self.cfg.control.ensemble_size = ensemble
+        self.cfg.control.denoise_steps = denoise_steps
         self.simulation = Simulation(self.cfg)
         self.subscribers: set[asyncio.Queue] = set()
         self.playing = False
@@ -102,6 +126,41 @@ runner = Runner()
 
 async def index(request: Request) -> FileResponse:
     return FileResponse(WEB_DIR / "index.html")
+
+
+async def rye_replay_page(request: Request) -> FileResponse:
+    return FileResponse(WEB_DIR / "rye_replay.html")
+
+
+async def rye_replay_data(request: Request) -> JSONResponse:
+    method = request.query_params.get("method", "mpc_diffusion_safety")
+    if method not in REPLAY_METHODS:
+        return JSONResponse({"error": "unknown replay method"}, status_code=404)
+    label, filename = REPLAY_METHODS[method]
+    path = REPLAY_DIR / filename
+    if not path.is_file():
+        return JSONResponse({"error": f"replay log not found: {filename}"}, status_code=404)
+    with path.open(newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    event_path = REPLAY_DIR / "selected_event.json"
+    event = json.loads(event_path.read_text()) if event_path.is_file() else {}
+    return JSONResponse({"method": method, "label": label, "event": event, "rows": rows})
+
+
+async def save_rye_replay_video(request: Request) -> JSONResponse:
+    method = request.path_params["method"]
+    if method not in REPLAY_METHODS:
+        return JSONResponse({"error": "unknown replay method"}, status_code=404)
+    content_type = request.headers.get("content-type", "")
+    if not content_type.startswith("video/webm"):
+        return JSONResponse({"error": "expected a WebM video"}, status_code=415)
+    video = await request.body()
+    if not video or len(video) > 100_000_000:
+        return JSONResponse({"error": "video must be between 1 byte and 100 MB"}, status_code=413)
+    REPLAY_DIR.mkdir(parents=True, exist_ok=True)
+    destination = REPLAY_DIR / f"replay_{method}.webm"
+    destination.write_bytes(video)
+    return JSONResponse({"saved": str(destination), "bytes": len(video)})
 
 
 async def stream(request: Request) -> StreamingResponse:
@@ -195,6 +254,9 @@ def create_app(cfg: Config | None = None) -> Starlette:
     return Starlette(
         routes=[
             Route("/", index),
+            Route("/rye-replay", rye_replay_page),
+            Route("/api/rye-replay", rye_replay_data),
+            Route("/api/rye-replay/video/{method:str}", save_rye_replay_video, methods=["POST"]),
             Route("/api/stream", stream),
             Route("/api/command", command, methods=["POST"]),
             Route("/api/event", inject, methods=["POST"]),
@@ -217,9 +279,16 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--config", type=Path, default=None, help="JSON config overrides")
+    parser.add_argument("--ensemble", type=int, default=DEMO_ENSEMBLE,
+                        help=f"forecast samples per step (evaluation uses 60; default {DEMO_ENSEMBLE})")
+    parser.add_argument("--denoise-steps", type=int, default=DEMO_DENOISE_STEPS,
+                        help=f"diffusion sampling steps (evaluation uses all 100; default {DEMO_DENOISE_STEPS})")
     args = parser.parse_args()
 
-    globals()["runner"] = Runner(Config.load(args.config))
+    cfg = Config.load(args.config)
+    if args.config is None:
+        cfg.control.forecaster = DEMO_FORECASTER
+    globals()["runner"] = Runner(cfg, args.ensemble, args.denoise_steps)
     uvicorn.run(create_app(), host=args.host, port=args.port, log_level="warning")
 
 

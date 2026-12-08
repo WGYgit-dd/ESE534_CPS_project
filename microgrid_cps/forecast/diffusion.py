@@ -33,6 +33,18 @@ LAGS = 6  # history steps fed to the conditioner
 TIME_EMBED = 32
 CHANNELS = ("k_index", "load", "wind")
 
+# Linear beta schedule.  For T=100 steps the range must reach ~0.2 so the most
+# noised training step is (almost) pure noise: abar_T = prod(1 - beta) ~ 2e-5.
+# The DDPM paper's (1e-4, 0.02) is tuned for T=1000; at T=100 it leaves
+# abar_T = 0.36 (60% signal), yet sampling starts from pure N(0, I) - a
+# train/sample mismatch at the very first reverse step.
+BETA_RANGE = (1e-3, 0.2)
+LEGACY_BETA_RANGE = (1e-4, 0.02)  # what model files saved without a schedule used
+
+
+def beta_schedule(n_steps: int, beta_range: tuple[float, float] = BETA_RANGE) -> np.ndarray:
+    return np.linspace(beta_range[0], beta_range[1], n_steps)
+
 
 # --------------------------------------------------------------------------- #
 # a minimal MLP with explicit gradients
@@ -112,23 +124,48 @@ def _clear_sky_index(pv: np.ndarray, clearsky: np.ndarray, capacity: float) -> n
     return np.where(day, np.divide(pv, np.maximum(clearsky, 1e-6)), 0.0).clip(0.0, 1.2)
 
 
-def _condition(
-    clearsky: np.ndarray,
+def build_condition(
+    hour_of_year: float,
+    clearsky_kw: np.ndarray,
     cloud: np.ndarray,
-    k_lags: np.ndarray,
-    load_lags: np.ndarray,
-    wind_lags: np.ndarray,
-    hour: float,
+    pv_lags_kw: np.ndarray,
+    clearsky_lags_kw: np.ndarray,
+    load_lags_kw: np.ndarray,
+    wind_lags_kw: np.ndarray,
     pv_capacity: float,
+    load_scale: float,
+    wind_capacity: float,
 ) -> np.ndarray:
-    """Pack everything the model may condition on into one vector."""
+    """The one and only place the condition vector is built.
+
+    Training (``build_training_set``) and inference
+    (``DiffusionForecaster.condition``) both call this with raw, explicit
+    arrays; neither may derive the hour, the clear-sky curve, or any
+    normalisation on its own.  ``tests/test_invariants.py`` asserts the two
+    paths produce identical vectors for the same instant.
+
+    ``hour_of_year`` is the real (UTC) clock of the first horizon step, never a
+    step counter.  ``clearsky_kw``/``cloud`` span the horizon; the four lag
+    arrays are the ``LAGS`` steps immediately before it.
+    """
+    clearsky_kw = np.asarray(clearsky_kw, dtype=float)
+    cloud = np.asarray(cloud, dtype=float)
+    lags = [np.asarray(a, dtype=float) for a in (pv_lags_kw, clearsky_lags_kw, load_lags_kw, wind_lags_kw)]
+    if clearsky_kw.shape != cloud.shape:
+        raise ValueError(f"clearsky {clearsky_kw.shape} and cloud {cloud.shape} must span the same horizon")
+    for a in lags:
+        if a.shape != (LAGS,):
+            raise ValueError(f"lag arrays must have shape ({LAGS},), got {a.shape}")
+    pv_lags, cs_lags, load_lags, wind_lags = lags
+
+    hour = float(hour_of_year) % 24.0
     return np.concatenate(
         [
-            clearsky / max(pv_capacity, 1e-6),
-            cloud,
-            k_lags,
-            load_lags,
-            wind_lags,
+            clearsky_kw / max(pv_capacity, 1e-6),
+            np.clip(cloud, 0.0, 1.0),
+            _clear_sky_index(pv_lags, cs_lags, pv_capacity),
+            load_lags / max(load_scale, 1e-6),
+            wind_lags / max(wind_capacity, 1e-6),
             [np.sin(2 * np.pi * hour / 24.0), np.cos(2 * np.pi * hour / 24.0)],
         ]
     )
@@ -149,10 +186,11 @@ class DiffusionModel:
     pv_capacity: float
     wind_capacity: float
     load_scale: float
+    beta_range: tuple[float, float] = BETA_RANGE
 
     @property
     def betas(self) -> np.ndarray:
-        return np.linspace(1e-4, 0.02, self.n_steps)
+        return beta_schedule(self.n_steps, self.beta_range)
 
     def save(self, path: str | Path) -> None:
         arrays = {f"W{i}": W for i, W in enumerate(self.net.W)}
@@ -163,6 +201,7 @@ class DiffusionModel:
             scales=np.array([self.pv_capacity, self.wind_capacity, self.load_scale]),
             mu=self.mu,
             sigma=self.sigma,
+            beta_range=np.array(self.beta_range, dtype=float),
             **arrays,
         )
 
@@ -174,26 +213,64 @@ class DiffusionModel:
         net.W = [z[f"W{i}"] for i in range(depth)]
         net.b = [z[f"b{i}"] for i in range(depth)]
         pv_cap, wind_cap, load_scale = z["scales"]
-        return DiffusionModel(net, horizon, n_steps, z["mu"], z["sigma"], pv_cap, wind_cap, load_scale)
+        beta_range = tuple(float(v) for v in z["beta_range"]) if "beta_range" in z else LEGACY_BETA_RANGE
+        return DiffusionModel(
+            net, horizon, n_steps, z["mu"], z["sigma"], pv_cap, wind_cap, load_scale, beta_range
+        )
 
     # -- sampling ---------------------------------------------------------- #
 
-    def sample(self, cond: np.ndarray, n: int, rng: np.random.Generator) -> np.ndarray:
-        """Ancestral DDPM sampling; returns ``(n, 3, horizon)`` denormalised."""
-        betas = self.betas
-        alphas = 1.0 - betas
-        abar = np.cumprod(alphas)
-        cond_batch = np.tile(cond, (n, 1))
+    def sample(
+        self,
+        cond: np.ndarray,
+        n: int,
+        rng: np.random.Generator,
+        use_condition: bool = True,
+        n_denoise_steps: int | None = None,
+    ) -> np.ndarray:
+        """Ancestral DDPM sampling; returns ``(n, 3, horizon)`` denormalised.
+
+        ``use_condition=False`` zeroes the whole condition vector (weather
+        forecast, history lags, hour-of-day alike) - an ablation to see how
+        much of the forecast is actually driven by the condition versus
+        collapsing to an unconditional climatology.
+
+        ``n_denoise_steps`` lets sampling use fewer steps than the model was
+        trained with, by respacing the trained noise schedule: the selected
+        steps keep the exact trained ``betas``/``abar`` values at those
+        indices, so the only thing coarsened is the number of reverse-process
+        jumps, not the network's learned noise level. ``None`` or any value
+        ``>= self.n_steps`` reproduces the original single-step chain exactly.
+        """
+        betas_full = self.betas
+        alphas_full = 1.0 - betas_full
+        abar_full = np.cumprod(alphas_full)
+
+        if n_denoise_steps is None or n_denoise_steps >= self.n_steps:
+            indices = list(range(self.n_steps - 1, -1, -1))
+        else:
+            t = max(1, int(n_denoise_steps))
+            raw = np.linspace(self.n_steps - 1, 0, t)
+            indices = sorted({int(round(v)) for v in raw}, reverse=True)
+            if indices[-1] != 0:
+                indices.append(0)
+
+        cond_vec = cond if use_condition else np.zeros_like(cond)
+        cond_batch = np.tile(cond_vec, (n, 1))
         x = rng.normal(0.0, 1.0, (n, 3 * self.horizon))
 
-        for step in reversed(range(self.n_steps)):
+        for i, step in enumerate(indices):
             temb = np.tile(_time_embedding(step), (n, 1))
             eps, _ = self.net.forward(np.concatenate([x, cond_batch, temb], axis=1))
-            mean = (x - betas[step] / np.sqrt(1.0 - abar[step]) * eps) / np.sqrt(alphas[step])
-            if step > 0:
-                var = betas[step] * (1.0 - abar[step - 1]) / (1.0 - abar[step])
-                x = mean + np.sqrt(var) * rng.normal(0.0, 1.0, x.shape)
+            abar_cur = abar_full[step]
+            if i < len(indices) - 1:
+                abar_next = abar_full[indices[i + 1]]
+                jump_beta = 1.0 - abar_cur / abar_next
+                mean = (x - jump_beta / np.sqrt(1.0 - abar_cur) * eps) / np.sqrt(1.0 - jump_beta)
+                var = jump_beta * (1.0 - abar_next) / (1.0 - abar_cur)
+                x = mean + np.sqrt(max(var, 0.0)) * rng.normal(0.0, 1.0, x.shape)
             else:
+                mean = (x - betas_full[0] / np.sqrt(1.0 - abar_cur) * eps) / np.sqrt(alphas_full[0])
                 x = mean
 
         x = x.reshape(n, 3, self.horizon) * self.sigma[None, :, None] + self.mu[None, :, None]
@@ -217,15 +294,19 @@ def build_training_set(
     conds, targets = [], []
     for t in range(LAGS, n - horizon):
         weather = dataset.weather_forecast(t, horizon)  # forecast, never truth
+        lag = slice(t - LAGS, t)
         conds.append(
-            _condition(
-                dataset.clearsky_kw[t : t + horizon],
-                weather["cloud"],
-                k_index[t - LAGS : t],
-                load_n[t - LAGS : t],
-                wind_n[t - LAGS : t],
-                float(dataset.hour_of_year[t] % 24),
-                pv_capacity,
+            build_condition(
+                hour_of_year=dataset.hour_of_year[t],
+                clearsky_kw=dataset.clearsky_kw[t : t + horizon],
+                cloud=weather["cloud"],
+                pv_lags_kw=dataset.pv_kw[lag],
+                clearsky_lags_kw=dataset.clearsky_kw[lag],
+                load_lags_kw=dataset.load_kw[lag],
+                wind_lags_kw=dataset.wind_kw[lag],
+                pv_capacity=pv_capacity,
+                load_scale=load_scale,
+                wind_capacity=wind_capacity,
             )
         )
         targets.append(
@@ -248,6 +329,7 @@ def train(
     lr: float = 2e-3,
     seed: int = 0,
     verbose: bool = True,
+    beta_range: tuple[float, float] = BETA_RANGE,
 ) -> DiffusionModel:
     rng = np.random.default_rng(seed)
     parts = [datasets] if isinstance(datasets, Dataset) else list(datasets)
@@ -263,7 +345,7 @@ def train(
     net = MLP([x0.shape[1] + cond.shape[1] + TIME_EMBED, hidden, hidden, x0.shape[1]], rng)
     optimiser = Adam(net.params, lr=lr)
 
-    betas = np.linspace(1e-4, 0.02, n_steps)
+    betas = beta_schedule(n_steps, beta_range)
     abar = np.cumprod(1.0 - betas)
     embeddings = np.stack([_time_embedding(s) for s in range(n_steps)])
 
@@ -288,7 +370,9 @@ def train(
         if verbose and (epoch % 10 == 0 or epoch == epochs - 1):
             print(f"  epoch {epoch:3d}  denoising loss {total / n_batches:.4f}", flush=True)
 
-    return DiffusionModel(net, horizon, n_steps, mu, sigma, pv_capacity, wind_capacity, load_scale)
+    return DiffusionModel(
+        net, horizon, n_steps, mu, sigma, pv_capacity, wind_capacity, load_scale, tuple(beta_range)
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -299,38 +383,59 @@ def train(
 class DiffusionForecaster:
     name = "diffusion"
 
-    def __init__(self, model: DiffusionModel, seed: int = 0):
+    def __init__(self, model: DiffusionModel, seed: int = 0, n_denoise_steps: int | None = None):
         self.model = model
         self.rng = np.random.default_rng(seed)
+        self.n_denoise_steps = n_denoise_steps  # default for predict(); None = full chain
 
     @classmethod
-    def from_file(cls, path: str | Path, seed: int = 0) -> "DiffusionForecaster":
-        return cls(DiffusionModel.load(path), seed)
+    def from_file(cls, path: str | Path, seed: int = 0, n_denoise_steps: int | None = None) -> "DiffusionForecaster":
+        return cls(DiffusionModel.load(path), seed, n_denoise_steps)
 
-    def predict(self, ctx: ForecastContext, n_scenarios: int) -> Scenarios:
+    def condition(self, ctx: ForecastContext) -> np.ndarray:
+        """Inference-side condition vector: only slices ``ctx``, computes nothing.
+
+        Training lags are steps ``t-LAGS .. t-1``.  ``ctx.history_last_step``
+        says where the caller's history ends, so the same window is taken
+        whether or not step t's measurement is already in it (simulator: yes).
+        """
         m = self.model
-        if ctx.horizon != m.horizon:
-            raise ValueError(f"model was trained for horizon {m.horizon}, got {ctx.horizon}")
-
+        newer = ctx.history_last_step - (ctx.t - 1)  # samples after t-1 to skip
+        if newer < 0:
+            raise ValueError(f"history ends at step {ctx.history_last_step}, need at least t-1 = {ctx.t - 1}")
+        lags = lambda h: np.asarray(h, dtype=float)[len(h) - newer - LAGS : len(h) - newer]
         if ctx.weather is not None:
             cloud = np.asarray(ctx.weather["cloud"], dtype=float)
         else:  # NWP feed down - persist the observed clear-sky index as "cloud"
             cloud = np.full(ctx.horizon, (1.0 - recent_clearsky_index(ctx)) / 0.8)
-
-        k_lags = _clear_sky_index(
-            ctx.pv_history[-m.horizon:], ctx.clearsky_history[-m.horizon:], m.pv_capacity
-        )[-LAGS:]
-        cond = _condition(
-            ctx.clearsky_kw,
-            np.clip(cloud, 0.0, 1.0),
-            k_lags,
-            ctx.load_history[-LAGS:] / max(m.load_scale, 1e-6),
-            ctx.wind_history[-LAGS:] / max(m.wind_capacity, 1e-6),
-            float((ctx.t * ctx.dt_hours) % 24),
-            m.pv_capacity,
+        return build_condition(
+            hour_of_year=ctx.hour_of_year,
+            clearsky_kw=ctx.clearsky_kw,
+            cloud=cloud,
+            pv_lags_kw=lags(ctx.pv_history),
+            clearsky_lags_kw=lags(ctx.clearsky_history),
+            load_lags_kw=lags(ctx.load_history),
+            wind_lags_kw=lags(ctx.wind_history),
+            pv_capacity=m.pv_capacity,
+            load_scale=m.load_scale,
+            wind_capacity=m.wind_capacity,
         )
 
-        raw = m.sample(cond, n_scenarios, self.rng)
+    def predict(
+        self,
+        ctx: ForecastContext,
+        n_scenarios: int,
+        use_condition: bool = True,
+        n_denoise_steps: int | None = None,
+    ) -> Scenarios:
+        m = self.model
+        if ctx.horizon != m.horizon:
+            raise ValueError(f"model was trained for horizon {m.horizon}, got {ctx.horizon}")
+        cond = self.condition(ctx)
+        if n_denoise_steps is None:
+            n_denoise_steps = self.n_denoise_steps
+
+        raw = m.sample(cond, n_scenarios, self.rng, use_condition=use_condition, n_denoise_steps=n_denoise_steps)
         pv = np.clip(raw[:, 0, :], 0.0, 1.2) * ctx.clearsky_kw[None, :]
         load = np.maximum(raw[:, 1, :] * m.load_scale, 0.0)
         wind = np.clip(raw[:, 2, :] * m.wind_capacity, 0.0, ctx.wind_capacity_kw)

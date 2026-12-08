@@ -36,6 +36,7 @@ class Dataset:
     cloud: np.ndarray  # (T,) 0 = clear, 1 = fully overcast
     temp_c: np.ndarray  # (T,)
     seed: int = 0
+    longitude: float = 0.0  # used to turn the UTC clock into solar time (0 = clock is solar)
 
     def __len__(self) -> int:
         return len(self.pv_kw)
@@ -78,22 +79,98 @@ def _pad_to(arrays: dict[str, np.ndarray], horizon: int) -> dict[str, np.ndarray
 # --------------------------------------------------------------------------- #
 
 
-def clearsky_profile(hour_of_year: np.ndarray, latitude: float, pv_kw: float) -> np.ndarray:
+AIR_MASS_EXPONENT = 1.15  # mild air-mass shaping; exact radiative transfer is irrelevant here
+
+
+def sun_elevation_deg(hour_of_year, latitude: float, longitude: float = 0.0) -> np.ndarray:
+    """Solar elevation above the horizon, same geometry as the clear-sky model."""
+    _, _, cos_zenith = _solar_geometry(np.asarray(hour_of_year, dtype=float), latitude, longitude)
+    return np.rad2deg(np.arcsin(np.clip(cos_zenith, -1.0, 1.0)))
+
+
+def _solar_geometry(hour_of_year: np.ndarray, latitude: float, longitude: float):
+    """Declination, hour angle and cos(zenith) for UTC ``hour_of_year``."""
+    decl = np.deg2rad(23.45) * np.sin(2 * np.pi * (284 + hour_of_year / 24.0) / 365.0)
+    solar_hour = (hour_of_year + longitude / 15.0) % 24.0
+    omega = np.deg2rad(15.0 * (solar_hour - 12.0))
+    phi = np.deg2rad(latitude)
+    cos_zenith = np.sin(phi) * np.sin(decl) + np.cos(phi) * np.cos(decl) * np.cos(omega)
+    return decl, omega, cos_zenith
+
+
+def cos_incidence(
+    decl: np.ndarray, omega: np.ndarray, latitude: float, tilt_deg: float, azimuth_deg: float
+) -> np.ndarray:
+    """Angle of incidence on a tilted plane, Duffie & Beckman eq. 1.6.2.
+
+    ``azimuth_deg`` is a compass bearing (180 = south); D&B measure it from
+    south with east negative, hence the shift.  ``tilt_deg = 0`` reduces this
+    exactly to cos(zenith).
+    """
+    phi, beta = np.deg2rad(latitude), np.deg2rad(tilt_deg)
+    gamma = np.deg2rad(azimuth_deg - 180.0)
+    sd, cd, sp, cp = np.sin(decl), np.cos(decl), np.sin(phi), np.cos(phi)
+    sb, cb = np.sin(beta), np.cos(beta)
+    return (
+        sd * sp * cb
+        - sd * cp * sb * np.cos(gamma)
+        + cd * cp * cb * np.cos(omega)
+        + cd * sp * sb * np.cos(gamma) * np.cos(omega)
+        + cd * sb * np.sin(gamma) * np.sin(omega)
+    )
+
+
+def _clearsky_shape(hour_of_year, latitude, longitude, tilt_deg, azimuth_deg) -> np.ndarray:
+    """Beam on the array plane x the same air-mass term the horizontal model uses.
+
+    Horizontal: cos(z)**1.15 = cos(z) * cos(z)**0.15.  Tilted: the first factor
+    becomes cos(incidence); the attenuation term still depends on the zenith.
+    Zero when the sun is below the horizon or behind the array plane.
+    """
+    decl, omega, cos_z = _solar_geometry(hour_of_year, latitude, longitude)
+    if tilt_deg == 0.0:
+        return np.power(np.clip(cos_z, 0.0, 1.0), AIR_MASS_EXPONENT)
+    cos_i = cos_incidence(decl, omega, latitude, tilt_deg, azimuth_deg)
+    up = cos_z > 0.0
+    return np.where(up, np.clip(cos_i, 0.0, 1.0) * np.power(np.clip(cos_z, 0.0, 1.0), AIR_MASS_EXPONENT - 1.0), 0.0)
+
+
+def _annual_max_shape(latitude: float, tilt_deg: float, azimuth_deg: float) -> float:
+    if tilt_deg == 0.0:  # solar noon at the summer solstice, analytically
+        return float(np.clip(np.cos(np.deg2rad(latitude) - np.deg2rad(23.45)), 1e-6, 1.0) ** AIR_MASS_EXPONENT)
+    year = np.arange(0.0, 366 * 24, 1.0 / 6.0)  # 10-minute grid, longitude-free (solar clock)
+    return max(float(_clearsky_shape(year, latitude, 0.0, tilt_deg, azimuth_deg).max()), 1e-6)
+
+
+def clearsky_profile(
+    hour_of_year: np.ndarray,
+    latitude: float,
+    pv_kw: float,
+    longitude: float = 0.0,
+    tilt_deg: float = 0.0,
+    azimuth_deg: float = 180.0,
+) -> np.ndarray:
     """Clear-sky PV output from solar geometry (no atmosphere model needed).
 
     Keeping this separate matters beyond data generation: the forecaster works
     in clear-sky index units, and the plausibility check uses it as a hard
     physical ceiling that no sensor reading may exceed.
+
+    ``hour_of_year`` is UTC clock time; ``longitude`` (degrees east) converts
+    it to local solar time.  The default 0 treats the clock as solar time,
+    which is what the synthetic generator's abstract clock means.
+
+    ``tilt_deg``/``azimuth_deg`` give the array plane (Duffie & Beckman
+    incidence angle).  A horizontal plane badly underestimates a tilted array
+    when the sun is low: at 63.4N in December the beam transposition ratio is
+    over 10, and measured output exceeded the horizontal ceiling in 15-30% of
+    winter daylight hours.
+
+    The shape is normalised by its own annual maximum, so the curve peaks at
+    exactly ``pv_kw`` for any latitude and array geometry.
     """
-    day = hour_of_year / 24.0
-    decl = np.deg2rad(23.45) * np.sin(2 * np.pi * (284 + day) / 365.0)
-    solar_hour = hour_of_year % 24.0
-    omega = np.deg2rad(15.0 * (solar_hour - 12.0))
-    phi = np.deg2rad(latitude)
-    cos_zenith = np.sin(phi) * np.sin(decl) + np.cos(phi) * np.cos(decl) * np.cos(omega)
-    cos_zenith = np.clip(cos_zenith, 0.0, 1.0)
-    # mild air-mass shaping; exact radiative transfer is irrelevant here
-    return pv_kw * np.power(cos_zenith, 1.15)
+    shape = _clearsky_shape(np.asarray(hour_of_year, dtype=float), latitude, longitude, tilt_deg, azimuth_deg)
+    return pv_kw * shape / _annual_max_shape(latitude, tilt_deg, azimuth_deg)
 
 
 def _cloud_series(n_steps: int, dt: float, rng: np.random.Generator) -> np.ndarray:
@@ -216,7 +293,11 @@ def load_csv(path: str, cfg: Config, columns: dict[str, str] | None = None) -> D
     n = len(rows)
     hour = np.arange(n) * cfg.sim.dt_hours
     pv = column("pv_kw")
-    clearsky = clearsky_profile(hour, cfg.site.latitude, max(pv.max(), 1e-6))
+    # measured files carry UTC timestamps, so apply the site's longitude
+    clearsky = clearsky_profile(
+        hour, cfg.site.latitude, max(pv.max(), 1e-6), cfg.site.longitude,
+        cfg.site.pv_tilt_deg, cfg.site.pv_azimuth_deg,
+    )
     with np.errstate(divide="ignore", invalid="ignore"):
         k_clear = np.where(clearsky > 1e-3, pv / clearsky, np.nan)
     cloud = np.clip((1.0 - np.nan_to_num(k_clear, nan=0.6)) / 0.8, 0.0, 1.0)
@@ -231,4 +312,5 @@ def load_csv(path: str, cfg: Config, columns: dict[str, str] | None = None) -> D
         cloud=cloud,
         temp_c=column("temp_c", 8.0),
         seed=cfg.sim.seed,
+        longitude=cfg.site.longitude,
     )

@@ -32,39 +32,111 @@
 </header>
 
 <main>
-  <!-- ------------------------------------------------ left: the physics -->
-  <section class="panel span2" id="flow-panel">
+  <!-- ================================================= left: the island -->
+  <section class="panel span2" id="scene-panel">
     <div class="panel-head">
-      <h2>Power flow</h2>
+      <h2>Island</h2>
       <div class="chips">
+        <div class="seg" id="view-toggle" title="which control stack the scene, battery and forecast fan show">
+          <button data-view="baseline">Rule-based EMS</button>
+          <button data-view="cps" class="on">CPS stack</button>
+        </div>
         <span class="chip" id="chip-mode">normal</span>
         <span class="chip ghost" id="chip-method">&mdash;</span>
       </div>
     </div>
 
-    <svg id="flow" viewBox="0 0 760 300" preserveAspectRatio="xMidYMid meet">
-      <!-- links are drawn first so nodes sit on top -->
+    <svg id="scene" viewBox="0 0 760 410" preserveAspectRatio="xMidYMid meet">
+      <defs>
+        <linearGradient id="sky-grad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" id="sky-top" stop-color="#070d1f"></stop>
+          <stop offset="1" id="sky-bottom" stop-color="#16224a"></stop>
+        </linearGradient>
+        <clipPath id="above-horizon"><rect x="0" y="0" width="760" height="150"></rect></clipPath>
+      </defs>
+      <rect x="0" y="0" width="760" height="410" fill="url(#sky-grad)"></rect>
+      <rect id="ground" x="0" y="150" width="760" height="260"></rect>
+      <g id="sun-layer">
+        <line x1="20" y1="150" x2="740" y2="150" class="horizon"></line>
+        <path id="sun-arc" class="sun-arc" clip-path="url(#above-horizon)"></path>
+        <circle id="sun" r="9" class="sun"></circle>
+        <text id="sky-readout" x="740" y="16" text-anchor="end" class="sky-text"></text>
+      </g>
       <g id="links" fill="none" stroke-linecap="round"></g>
       <g id="nodes"></g>
+      <g id="houses"></g>
     </svg>
 
+    <p class="key">
+      <b>sky</b> brightness = clear-sky PV P<sub>clear</sub>(t), grey = cloud fraction (incl. injected overcast)
+      &middot; <b>sun</b> = solar elevation, arc = today's path
+      &middot; <b>lines</b>: width and dash speed &prop; kW, battery reverses when charging
+      &middot; <b>LED</b>: genset running / starting / commanded but blocked (no fuel, failed) / off
+      &middot; <b>houses</b>: <i class="hk lit"></i>served <i class="hk shed"></i>shed (non-critical)
+      <i class="hk out"></i>unserved, <i class="hk crit"></i>underline = critical 35%
+    </p>
+
+    <div class="fuel" id="fuel">
+      <div class="fuel-head"><h2>Diesel tank</h2><small>resupply is a boat away</small></div>
+      <div class="fuel-row" data-stack="baseline">
+        <span class="fuel-name a">Rule-based EMS</span>
+        <div class="fuel-track"><div class="fuel-fill" id="fuel-fill-baseline"></div></div>
+        <output class="fuel-num" id="fuel-num-baseline">--</output>
+        <small class="fuel-rate" id="fuel-rate-baseline"></small>
+      </div>
+      <div class="fuel-row" data-stack="cps">
+        <span class="fuel-name b">CPS stack</span>
+        <div class="fuel-track"><div class="fuel-fill" id="fuel-fill-cps"></div></div>
+        <output class="fuel-num" id="fuel-num-cps">--</output>
+        <small class="fuel-rate" id="fuel-rate-cps"></small>
+      </div>
+    </div>
+
     <div class="meters">
-      <div class="meter"><label>Battery</label><div class="bar-track"><div class="bar-fill soc" id="soc-fill"></div><div class="bar-mark" id="reserve-mark" title="reserve required by the safety filter"></div></div><output id="soc-text">--</output></div>
-      <div class="meter"><label>Fuel</label><div class="bar-track"><div class="bar-fill fuel" id="fuel-fill"></div></div><output id="fuel-text">--</output></div>
+      <div class="meter"><label>Battery</label><div class="bar-track"><div class="bar-fill soc" id="soc-fill"></div><div class="bar-mark" id="reserve-mark" title="backup energy E_backup the safety filter requires now"></div></div><output id="soc-text">--</output></div>
     </div>
   </section>
 
-  <!-- ------------------------------------------------ right: comparison -->
-  <section class="panel" id="kpi-panel">
-    <div class="panel-head"><h2>Outcome so far</h2></div>
-    <table class="kpi">
-      <thead><tr><th></th><th id="name-a">baseline</th><th id="name-b">CPS stack</th></tr></thead>
-      <tbody id="kpi-body"></tbody>
-    </table>
-    <p class="hint" id="kpi-hint"></p>
-  </section>
+  <!-- ================================================= right: three traces -->
+  <div class="stack-col">
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Forecast fan <small id="fan-meta"></small></h2>
+      </div>
+      <canvas id="chart-fan" height="160"></canvas>
+      <div class="legend wrap">
+        <span><i class="swatch r"></i>renewable p10&ndash;p90 (now)</span>
+        <span><i class="swatch line r"></i>median</span>
+        <span><i class="swatch line real"></i>realised</span>
+        <span><i class="swatch ghost"></i>issued 12 h ago</span>
+        <span><i class="swatch line dashed l"></i>load median / realised</span>
+      </div>
+    </section>
 
-  <!-- ------------------------------------------------ charts -->
+    <section class="panel">
+      <div class="panel-head"><h2>Safety margin <small>h = &Ecirc; &minus; E<sub>backup</sub></small></h2></div>
+      <canvas id="chart-h" height="112"></canvas>
+      <div class="legend wrap">
+        <span><i class="swatch line b"></i>CPS stack</span>
+        <span><i class="swatch line dashed a"></i>rule-based</span>
+        <span><i class="swatch dot"></i>filter intervened</span>
+        <span><i class="swatch u"></i>h &lt; 0</span>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><h2>Attack detector <small>CUSUM on SOC innovation</small></h2></div>
+      <canvas id="chart-cusum" height="112"></canvas>
+      <div class="legend wrap">
+        <span><i class="swatch line b"></i>CPS stack</span>
+        <span><i class="swatch line dashed a"></i>rule-based</span>
+        <span><i class="swatch line dashed u"></i>alarm threshold</span>
+        <span><i class="swatch s"></i>alarm (CPS)</span>
+      </div>
+    </section>
+  </div>
+
+  <!-- ================================================= history + outcome -->
   <section class="panel span2">
     <div class="panel-head">
       <h2>State of charge &amp; lost load</h2>
@@ -75,7 +147,27 @@
         <i class="swatch s"></i>shed
       </span>
     </div>
-    <canvas id="chart-soc" height="190"></canvas>
+    <canvas id="chart-soc" height="170"></canvas>
+  </section>
+
+  <section class="panel" id="kpi-panel">
+    <div class="panel-head"><h2>Outcome so far</h2></div>
+    <table class="kpi">
+      <thead><tr><th></th><th id="name-a">baseline</th><th id="name-b">CPS stack</th></tr></thead>
+      <tbody id="kpi-body"></tbody>
+    </table>
+    <p class="hint" id="kpi-hint"></p>
+  </section>
+
+  <section class="panel span2">
+    <div class="panel-head">
+      <h2>MPC plan <small id="plan-meta"></small></h2>
+      <span class="legend">
+        <i class="swatch p"></i>planned SOC
+        <i class="swatch k"></i>backup floor E<sub>backup</sub>
+      </span>
+    </div>
+    <canvas id="chart-plan" height="150"></canvas>
   </section>
 
   <section class="panel">
@@ -90,31 +182,12 @@
     <dl class="readout">
       <dt>believed SOC</dt><dd id="est-soc">--</dd>
       <dt>true SOC</dt><dd id="est-true">--</dd>
-      <dt>CUSUM</dt><dd><div class="bar-track thin"><div class="bar-fill cusum" id="cusum-fill"></div></div></dd>
       <dt>verdict</dt><dd id="est-verdict" class="wrap">consistent</dd>
     </dl>
   </section>
 
-  <section class="panel span2">
-    <div class="panel-head">
-      <h2>Forecast ensemble &amp; plan</h2>
-      <span class="legend">
-        <i class="swatch r"></i>renewable p10&ndash;p90
-        <i class="swatch l"></i>load
-        <i class="swatch k"></i>reserve floor
-        <i class="swatch p"></i>planned SOC
-      </span>
-    </div>
-    <canvas id="chart-forecast" height="190"></canvas>
-  </section>
-
-  <section class="panel">
-    <div class="panel-head"><h2>Runtime verification</h2></div>
-    <ul class="stl" id="stl-list"></ul>
-  </section>
-
-  <!-- ------------------------------------------------ events + config -->
-  <section class="panel span3" id="event-panel">
+  <!-- ================================================= events + config -->
+  <section class="panel span2" id="event-panel">
     <div class="panel-head">
       <h2>Inject a disturbance</h2>
       <button id="btn-clear" class="link">clear all</button>
@@ -138,6 +211,11 @@
       </div>
     </div>
     <div class="active" id="active-events"></div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><h2>Runtime verification</h2></div>
+    <ul class="stl" id="stl-list"></ul>
   </section>
 </main>
 

@@ -98,6 +98,8 @@ class SafetyReport:
     attack_margin_kwh: float = 0.0  # allowance for undetectable estimation error
     forced_diesel: bool = False
     forced_shed_kw: float = 0.0
+    required_next_kwh: float = 0.0
+    constraint_slack_kw: float = 0.0
 
 
 class SafetyFilter:
@@ -124,6 +126,7 @@ class SafetyFilter:
         margin = view.soc_kwh - required_now
         required_next = floor + (1.0 - cfg.control.cbf_alpha) * max(margin, 0.0)
         report = SafetyReport(margin_kwh=margin, required_kwh=required_now - delta, attack_margin_kwh=delta)
+        report.required_next_kwh = required_next
 
         # The battery is the slack unit, so the worst credible draw on it is
         # whatever the load asks for that the renewables and genset cannot cover.
@@ -161,6 +164,9 @@ class SafetyFilter:
                 action = replace(action, shed_kw=action.shed_kw + shed)
                 report.forced_shed_kw = shed
                 report.reason = "non-critical load shed to protect the critical load"
+        diesel_after = action.diesel_kw if running else 0.0
+        draw_after = max(load_high - action.shed_kw - gen_low - diesel_after, 0.0)
+        report.constraint_slack_kw = max(draw_after - allowed_kw, 0.0)
         return action, report
 
     @staticmethod

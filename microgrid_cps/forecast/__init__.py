@@ -18,7 +18,10 @@ DEFAULT_MODEL_PATH = Path(__file__).resolve().parents[2] / "data" / "diffusion.n
 NAMES = ("persistence", "quantile", "copula", "diffusion")
 
 
-def build_forecaster(name: str, seed: int = 0, model_path: str | Path | None = None) -> Forecaster:
+def build_forecaster(
+    name: str, seed: int = 0, model_path: str | Path | None = None, denoise_steps: int | None = None,
+    strict_model: bool = False,
+) -> Forecaster:
     if name == "persistence":
         return PersistenceForecaster()
     if name == "quantile":
@@ -30,9 +33,11 @@ def build_forecaster(name: str, seed: int = 0, model_path: str | Path | None = N
 
         path = Path(model_path or DEFAULT_MODEL_PATH)
         if not path.exists():
+            if strict_model:
+                raise FileNotFoundError(f"diffusion checkpoint not found: {path}")
             print(f"[forecast] {path} not found - run scripts/train_diffusion.py; using 'copula'")
             return CorrelatedScenarioForecaster(seed=seed)
-        return DiffusionForecaster.from_file(path, seed=seed)
+        return DiffusionForecaster.from_file(path, seed=seed, n_denoise_steps=denoise_steps)
     raise KeyError(f"unknown forecaster {name!r}; known: {NAMES}")
 
 

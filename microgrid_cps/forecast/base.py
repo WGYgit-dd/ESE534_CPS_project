@@ -20,6 +20,7 @@ class ForecastContext:
     """Everything the controller legitimately knows at decision time."""
 
     t: int
+    hour_of_year: float  # real (UTC) clock of step t; never derive it from ``t``
     horizon: int
     dt_hours: float
     pv_history: np.ndarray  # (K,) measured available PV
@@ -27,6 +28,11 @@ class ForecastContext:
     load_history: np.ndarray  # (K,)
     clearsky_kw: np.ndarray  # (H,) geometry, always available
     clearsky_history: np.ndarray  # (K,)
+    # Absolute step index of ``*_history[-1]``.  The simulator measures step t
+    # before deciding, so its history ends at t; offline scripts stop at t - 1.
+    # Anything that needs "the LAGS steps before the horizon" must use this,
+    # never assume which convention the caller followed.
+    history_last_step: int
     weather: dict | None  # NWP over the horizon, None if the feed is down
     pv_capacity_kw: float
     wind_capacity_kw: float

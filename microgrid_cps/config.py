@@ -22,6 +22,12 @@ class SiteSpec:
     households: int = 60
     critical_load_frac: float = 0.35  # share that must never be shed
     latitude: float = 63.4  # Rye, Norway (used by the clear-sky model)
+    longitude: float = 10.11  # degrees east; shifts UTC timestamps to local solar time
+    # PV array geometry.  Not published for the Rye dataset: inverted from the
+    # measured output envelope by scripts/fit_pv_geometry.py (5 deg / 10 deg grid).
+    # Used for measured data only; the synthetic generator keeps a horizontal array.
+    pv_tilt_deg: float = 35.0  # from horizontal
+    pv_azimuth_deg: float = 170.0  # compass bearing the array faces, 180 = due south
 
 
 @dataclass
@@ -66,6 +72,8 @@ class ControlSpec:
     # rest of the horizon is relaxed to [0, 1] because only the near-term
     # commitment is implemented, and it keeps the MILP real-time
     forecaster: str = "copula"  # persistence | quantile | copula | diffusion
+    ensemble_size: int = 60  # scenarios drawn per step for statistics, before reduction
+    denoise_steps: int | None = None  # diffusion only; None = every trained step
     controller: str = "mpc"  # rule | mpc
     safety_filter: bool = True
     cbf_alpha: float = 0.8  # 0 = never let the margin shrink, 1 = no constraint
@@ -99,6 +107,15 @@ class DetectorSpec:
     cusum_drift_kwh: float = 2.0  # allowance before the statistic grows
     cusum_threshold: float = 25.0
     clear_steps: int = 3  # consecutive quiet steps needed to clear an alarm
+    # What to do once an alarm is raised.
+    # none     - original: keep integrating the CUSUM while coasting on the model.
+    #            The stale offset keeps feeding it, so recovery can take hundreds
+    #            of steps or never happen (Part C E6, Part 3 finding 3).
+    # reanchor - freeze the CUSUM, watch the residual sensor - model; once it is
+    #            steady for clear_steps, clear if it is back within noise, re-anchor
+    #            to the sensor if it reads LOWER (the safe direction), and keep
+    #            holding the model if it reads higher (what an attacker wants).
+    recovery: str = "none"
 
 
 @dataclass

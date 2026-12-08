@@ -240,35 +240,66 @@ rule  →  mpc+persistence  →  mpc+quantile  →  mpc+copula  →  +safety  �
          ^ control alone     ^ uncertainty   ^ correlated   ^ barrier   ^ learned
 ```
 
-Actual output of that command (72 h, default config, seed 7), **unserved kWh**
-— uncontrolled outage, lower is better:
+Actual output of `python scripts/run_experiments.py --steps 72 --out results.csv`
+(72 h, default config, one seed = 7). **Unserved kWh** is uncontrolled outage;
+lower is better.
 
-| scenario | rule | mpc+persistence | mpc+copula | mpc+copula+safety |
-| --- | ---: | ---: | ---: | ---: |
-| calm | 4.0 | 43.6 | 25.1 | **1.5** |
-| 72 h overcast, forecast | 745.0 | 342.2 | 363.7 | **0.0** |
-| 72 h overcast, surprise | 745.0 | 246.8 | 373.9 | **9.9** |
-| overcast + genset failure | 849.0 | 331.3 | 338.8 | **109.7** |
-| SOC spoofing attack | 4.0 | 43.1 | 21.2 | **0.0** |
+| scenario | rule | mpc+persistence | mpc+quantile | mpc+copula | mpc+copula+safety | mpc+diffusion+safety |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| calm | 18.0 | 0.0 | 0.0 | 0.6 | **0.0** | **0.0** |
+| 72 h overcast, forecast | 524.5 | 284.3 | 298.3 | 327.3 | **3.3** | 36.0 |
+| 72 h overcast, surprise | 524.5 | 126.0 | 119.8 | 177.5 | **0.8** | 462.3 |
+| overcast + genset failure | 756.2 | 284.2 | 300.6 | 283.9 | **23.2** | 77.5 |
+| overcast + forecast outage | 524.5 | 217.0 | 210.6 | 328.6 | **0.0** | 71.7 |
+| PV ramp | 18.6 | 0.0 | 1.1 | 6.3 | **0.0** | 8.5 |
+| SOC spoofing attack | 18.0 | 0.0 | 0.0 | 1.9 | **0.0** | **0.0** |
+| comms loss | 18.0 | 0.0 | 0.0 | 0.7 | **0.0** | **0.0** |
 
-Three things in that table are worth a paragraph each in the report:
+This is a single seed and a single 72 h window. Treat differences of a few kWh
+as noise; the gaps discussed below are tens to hundreds of kWh.
 
-1. **The baseline does not fail gently.** It burns the tank early, and once the
-   fuel is gone the shortfall becomes uncontrolled blackout: 745 kWh in a
-   three-day overcast spell. The full stack rations fuel, sheds non-critical
-   load deliberately, and ends the spell with fuel still in the tank.
-2. **Optimisation without a runtime safety layer can be worse than a dumb
-   rule.** On calm days `mpc+copula` loses *more* load than the threshold
-   controller (25.1 vs 4.0 kWh). The MPC is minimising expected cost, so it
-   runs the battery close to the edge and any forecast error turns into lost
-   load. Only the barrier makes it reliable. This is the central CPS lesson of
-   the project, and it is the reason the filter sits *after* the optimiser
-   rather than inside its objective.
-3. **Forecast quality is not the dominant term here; the safety layer is.**
-   Swapping persistence for correlated scenarios changes little on its own
-   (342 vs 364). It matters once the barrier uses the ensemble's p10 to size
-   the reserve — which is also why the under-dispersed diffusion model hurts.
-   Report the ablation, not just the best configuration.
+Three findings from this table belong in the report:
+
+1. **The baseline does not fail gently.** In a three-day overcast spell the
+   threshold rule runs the genset for 32 h, empties the 400 L tank, and the
+   shortfall that follows is uncontrolled blackout: 524.5 kWh. The full stack
+   (`mpc+copula+safety`) loses 0.8–3.3 kWh in the same spell. It sheds
+   non-critical load on purpose (690–860 kWh) and still has 30–70 L of fuel
+   when the spell ends.
+2. **The safety layer is what makes the stack reliable.** On calm days every
+   MPC variant is already as good as or better than the rule (0–0.6 kWh vs
+   18.0), so optimisation alone is not the problem. In every overcast scenario,
+   though, MPC without the barrier loses 120–330 kWh. When the spell is
+   forecast it is strikingly conservative with fuel: it runs the genset for
+   only 1–3 h and ends with 360–390 L still in the tank, shedding about
+   1,360 kWh and still losing 284–327 kWh. Adding the barrier cuts the loss to
+   0–23 kWh. The barrier sits *after* the optimiser rather than inside its
+   objective because it is the part that has to hold when the optimiser's
+   model of the future is wrong.
+   *An earlier version of this table showed `mpc+copula` losing more load than
+   the rule on calm days (25.1 vs 4.0 kWh). That result came from synthetic
+   data generated with a clear-sky curve that peaked at only 74% of PV
+   nameplate. With the corrected curve it no longer reproduces, and we no
+   longer claim it.*
+3. **Forecast quality matters only through the safety layer, and the learned
+   model does not help here.** Without the barrier, a better uncertainty model
+   buys nothing. Persistence does as well as or better than the correlated
+   model in every overcast scenario (126 vs 178 kWh with a surprise spell).
+   With the barrier, the correlated ensemble is what sizes the reserve, and it
+   is the best (or tied-best) stack in every scenario. The diffusion
+   forecaster loses to it in every overcast scenario (36–462 vs 0–23 kWh). It
+   sheds about half as much load as the copula stack (205–700 vs 690–1150 kWh),
+   usually runs the genset longer, and empties the tank before the spell ends in two of the four overcast
+   scenarios. The diffusion model here was retrained after fixing its noise
+   schedule and its training/inference input mismatches, so those bugs do
+   not explain this result. Report it as an ablation result, not just the best
+   configuration.
+   On the real Rye data, the same diffusion architecture is well calibrated
+   as a *forecaster*: daylight PV p10–p90 coverage is 0.81 against a nominal
+   0.80, and CRPS skill is +0.42 over smart persistence (see
+   `scripts/diagnose_diffusion_rye.py`). Good offline calibration on one
+   dataset has not yet translated into better closed-loop decisions on the
+   other. That gap is an open question, not a settled result.
 
 ---
 
