@@ -30,13 +30,12 @@ COLORS = {
     "diesel": (255, 141, 104), "green": (83, 214, 162), "red": (255, 110, 120),
     "orange": (255, 189, 102), "load": (237, 243, 252),
 }
-METHODS = [
-    ("rule", "Rule-based"),
-    ("mpc_copula", "MPC + Copula"),
-    ("mpc_copula_safety", "MPC + Copula + Safety"),
-    ("mpc_diffusion", "MPC + Diffusion"),
-    ("mpc_diffusion_safety", "MPC + Diffusion + Safety"),
-]
+RYE_LOG = "mpc_diffusion_safety_part3"
+SENSOR_LOG = "synthetic_soc_anomaly_part3"
+SHOWCASE = {
+    RYE_LOG: ("Microgrid dispatch during an energy shortage", "rye_microgrid_dispatch"),
+    SENSOR_LOG: ("Microgrid dispatch during a battery sensor fault", "battery_sensor_response"),
+}
 FONT_PATH = "/System/Library/Fonts/Supplemental/Arial.ttf"
 sys.path.insert(0, str(ROOT))
 from microgrid_cps.config import Config
@@ -156,9 +155,13 @@ def draw_sky_header(image, row, index, method_label, preview_kind=None, ambient_
     image.paste(art, (0, 0), art)
     draw = ImageDraw.Draw(image)
 
-    label(draw, (62, 43), "RYE · MICROGRID CPS", 14, (117, 226, 203), True)
+    sensor_demo = "active_sensor_demo" in row
+    label(draw, (62, 43), "SYNTHETIC · MICROGRID CPS" if sensor_demo else "RYE · MICROGRID CPS", 14, (117, 226, 203), True)
     label(draw, (62, 76), method_label, 26, COLORS["text"], True)
     dataset_label = "SYNTHETIC VISUAL PREVIEW · NOT RYE WEATHER" if preview_kind else "RYE HOLDOUT · HISTORICAL PV / WIND / LOAD"
+    if sensor_demo:
+        phase = "SENSOR ANOMALY ACTIVE" if str(row["active_sensor_demo"]).lower() == "true" else "NO ACTIVE ANOMALY"
+        dataset_label = f"ISOLATED SENSOR SIMULATION   /   {phase}"
     label(draw, (62, 105), dataset_label, 12, (190, 207, 225), True)
     if preview_kind:
         label(draw, (62, 131), preview_kind.upper(), 11, (255, 209, 125), True)
@@ -179,9 +182,13 @@ def draw_sky_header(image, row, index, method_label, preview_kind=None, ambient_
         if xx <= int(bar_w * solar_level): draw.line((bar_x+xx, bar_y+1, bar_x+xx, bar_y+6), fill=color)
     environment_note = ("Synthetic preview · not Rye weather" if preview_kind
                         else f"Est. condition · MET cloud {nwp_cloud:.0%} forecast")
+    if sensor_demo:
+        environment_note = "Simulated weather and loads"
     label(draw, (804, 121), environment_note, 9, (196, 211, 228))
 
     date_text = row["timestamp_utc"].replace("T", " ").replace("+00:00", " UTC")[:20]
+    if sensor_demo:
+        date_text = f"Simulation time  +{index} h"
     draw.rounded_rectangle((1000, 38, 1238, 143), radius=11, fill=(10, 21, 35, 208), outline=(220, 233, 246, 65), width=1)
     label(draw, (1016, 62), f"HOUR {index + 1:02d} / 72", 14, COLORS["green"], True)
     label(draw, (1016, 89), date_text, 12, COLORS["text"])
@@ -210,6 +217,22 @@ def render_frame(rows, method_label, event, index: int, path: Path, preview_kind
     image = Image.new("RGB", SIZE, COLORS["bg"])
     draw_sky_header(image, environment, index, method_label, preview_kind, ambient_phase)
     draw = ImageDraw.Draw(image)
+    part3 = "part3_true_physical_pre_kwh" in row
+    if part3:
+        label(draw, (62, 126),
+              f"Reserve at decision: {safety['required_kwh']:.1f} kWh physical  +  "
+              f"{safety['attack_margin_kwh']:.1f} kWh for battery estimation error ({float(row['part3_window_hours']):.0f} h)",
+              14, COLORS["pv"], True)
+        estimate = parse(row, "estimate_json")
+        alarm = "alarm" if estimate["alarm"] else "clear"
+        hidden = sum(str(r["part3_hidden_violation"]).lower() == "true" for r in rows[:index + 1])
+        label(draw, (62, 146), f"CUSUM {alarm.upper()}", 14, COLORS["red"] if estimate["alarm"] else COLORS["green"], True)
+        label(draw, (194, 147), f"Kalman estimate {estimate['soc_kwh']:.1f} kWh   /   Hidden reserve violations: {hidden} h", 12, COLORS["text"])
+        if "active_sensor_demo" in row:
+            sensed = float(row["part3_sensor_pre_kwh"])
+            physical = float(row["part3_true_energy_pre_kwh"])
+            label(draw, (272, 42), f"Sensor {sensed:.1f} kWh   /   simulated battery {physical:.1f} kWh",
+                  13, COLORS["pv"], True)
 
     metrics = [
         ("PV AVAILABLE", float(row["pv_available_kw"]), COLORS["pv"]),
@@ -242,8 +265,8 @@ def render_frame(rows, method_label, event, index: int, path: Path, preview_kind
         event_tags.append("DIESEL ONLINE")
     if safety.get("intervened", False): event_tags.append("CBF INTERVENTION")
     if shed > .01: event_tags.append("NON-CRITICAL SHED")
-    violation = str(row.get("cbf_constraint_violation", "False")).lower() == "true"
-    infeasible = str(row.get("cbf_infeasible", "False")).lower() == "true"
+    violation = str(row.get("cbf_constraint_violation", "")).lower() in ("1", "true")
+    infeasible = str(row.get("cbf_infeasible", "")).lower() in ("1", "true")
     if violation: event_tags.append("CONSTRAINT VIOLATION")
     if infeasible: event_tags.append("CBF INFEASIBLE")
     if event_tags:
@@ -293,11 +316,14 @@ def render_frame(rows, method_label, event, index: int, path: Path, preview_kind
     h_estimate = float(row.get("h_estimate_pre_kwh", 0.0))
     h_true = float(row.get("h_true_post_kwh", 0.0))
     intervention = bool(safety.get("intervened", False))
+    if part3:
+        h_estimate = float(row["part3_estimated_tight_pre_kwh"])
+        h_true = float(row["part3_true_physical_pre_kwh"])
     meters = [
         ("BATTERY SOC", f"{soc:.0%}", COLORS["battery"]),
         ("DIESEL FUEL", f"{fuel:.0f} L", COLORS["orange"] if fuel > 0 else COLORS["red"]),
-        ("ESTIMATED h PRE", f"{h_estimate:+.1f} kWh", COLORS["green"] if h_estimate >= 0 else COLORS["red"]),
-        ("TRUE-STATE h POST", f"{h_true:+.1f} kWh", COLORS["green"] if h_true >= 0 else COLORS["red"]),
+        ("ESTIMATED h · TIGHT · PRE" if part3 else "ESTIMATED h PRE", f"{h_estimate:+.1f} kWh", COLORS["green"] if h_estimate >= 0 else COLORS["red"]),
+        ("TRUE h · PHYSICAL · PRE" if part3 else "TRUE-STATE h POST", f"{h_true:+.1f} kWh", COLORS["green"] if h_true >= 0 else COLORS["red"]),
         ("CRITICAL UNSERVED · CUM.", f"{cumulative_critical_unserved:.1f} kWh", COLORS["red"] if cumulative_critical_unserved > 0 else COLORS["green"]),
     ]
     for i, (title, value, color) in enumerate(meters):
@@ -315,7 +341,10 @@ def render_frame(rows, method_label, event, index: int, path: Path, preview_kind
     forecast_title = ("PROBABILISTIC FORECAST · NO PROBABILISTIC FORECASTING"
                       if str(row.get("method_key", "")) == "rule"
                       else f"PROBABILISTIC FORECAST · {forecast_method.upper()} · P10–P90 / P50 · NEXT 24 H")
-    label(draw, (42, 504), forecast_title, 11, COLORS["muted"], True)
+    label(draw, (42, 492), forecast_title, 11, COLORS["muted"], True)
+    if part3:
+        label(draw, (1238, 492), f"{row['forecast_samples']} joint paths  /  8 MPC scenarios  /  hourly replanning",
+              11, COLORS["muted"], True, anchor="ra")
     rounded(draw, (42, 510, 1238, 621), COLORS["panel"], radius=8)
     if str(row.get("method_key", "")) == "rule":
         label(draw, (640, 572), "No probabilistic forecasting", 20, (188, 202, 220), True, anchor="mm")
@@ -342,9 +371,9 @@ def render_frame(rows, method_label, event, index: int, path: Path, preview_kind
             draw.polygon(list(zip(xs, y_high)) + list(zip(reversed(xs), reversed(y_low))), fill=band_color)
             draw.line(list(zip(xs, y_mid)), fill=color, width=2)
             label(draw, (58, y_top + 15), name, 11, color, True)
-        label(draw, (plot_x0, 615), "+1 h", 9, COLORS["muted"])
-        label(draw, ((plot_x0 + plot_x1) / 2, 615), "+12 h", 9, COLORS["muted"], anchor="mm")
-        label(draw, (plot_x1, 615), "+24 h", 9, COLORS["muted"], anchor="ra")
+        label(draw, (plot_x0, 604), "+1 h", 9, COLORS["muted"])
+        label(draw, ((plot_x0 + plot_x1) / 2, 604), "+12 h", 9, COLORS["muted"], anchor="mm")
+        label(draw, (plot_x1, 604), "+24 h", 9, COLORS["muted"], anchor="ra")
 
     x0, x1 = 290, 1238
     label(draw, (42, 646), "POWER · kW", 11, COLORS["muted"], True)
@@ -369,7 +398,7 @@ def render_frame(rows, method_label, event, index: int, path: Path, preview_kind
         ("POWER", 633, 25, 0.0, 100.0,
          [("pv_available_kw", COLORS["pv"]), ("wind_available_kw", COLORS["wind"]), ("load_demand_kw", COLORS["load"])]),
         ("SOC", 659, 25, 0.0, 100.0, [("soc_frac", COLORS["battery"])]),
-        ("h", 685, 28, -200.0, 250.0, [("h_estimate_pre_kwh", COLORS["green"])]),
+        ("h", 685, 28, -200.0, 250.0, [("part3_estimated_tight_pre_kwh" if part3 else "h_estimate_pre_kwh", COLORS["green"])]),
     ]
     for kind, top, height, vmin, vmax, series in panels:
         y0, y1 = top + 3, top + height
@@ -396,11 +425,11 @@ def render_frame(rows, method_label, event, index: int, path: Path, preview_kind
                 x = int(x0 + i / 71 * (x1 - x0))
                 if past_safety.get("intervened", False):
                     draw.polygon([(x, y0 + 1), (x - 4, y0 + 7), (x + 4, y0 + 7)], fill=COLORS["orange"])
-                if str(past.get("cbf_constraint_violation", "False")).lower() == "true" or str(past.get("cbf_infeasible", "False")).lower() == "true":
+                if str(past.get("cbf_constraint_violation", "")).lower() in ("1", "true"):
                     draw.ellipse((x - 3, y0 + 10, x + 3, y0 + 16), fill=COLORS["red"])
         playhead = int(x0 + index / 71 * (x1 - x0))
         for yy in range(y0, y1, 7): draw.line((playhead, yy, playhead, min(yy + 3, y1)), fill=(205, 218, 233), width=1)
-    image.save(path, "PNG", optimize=True)
+    image.save(path, "PNG", compress_level=2)
 
 
 def main() -> None:
@@ -415,7 +444,7 @@ def main() -> None:
     if args.previews_only:
         preview_dir = RESULTS / "ui_previews"
         preview_dir.mkdir(parents=True, exist_ok=True)
-        with (RESULTS / "mpc_diffusion_safety_hourly.csv").open(newline="") as fh:
+        with (RESULTS / f"{RYE_LOG}_hourly.csv").open(newline="") as fh:
             rows = list(csv.DictReader(fh))
         day_indices = [i for i, row in enumerate(rows) if int(row.get("daylight", 0)) == 1]
         night_indices = [i for i, row in enumerate(rows) if int(row.get("daylight", 0)) == 0]
@@ -450,12 +479,12 @@ def main() -> None:
                                             "solar_elevation_deg": elevation,
                                             "met_nwp_cloud_fraction": nwp_cloud})
             path = preview_dir / filename
-            render_frame(preview_rows, "MPC + Diffusion + Safety", event, index, path, kind)
+            render_frame(preview_rows, SHOWCASE[RYE_LOG][0], event, index, path, kind)
             print(f"preview {path} ({'synthetic visual preview' if synthetic else 'Rye event row'})")
         return
 
     if args.short_preview:
-        method, title = "mpc_diffusion_safety", "MPC + Diffusion + Safety"
+        method, title = RYE_LOG, SHOWCASE[RYE_LOG][0]
         with (RESULTS / f"{method}_hourly.csv").open(newline="") as fh:
             rows = list(csv.DictReader(fh))
         if len(rows) != 72:
@@ -492,38 +521,42 @@ def main() -> None:
         print(f"{output}: {output.stat().st_size / 1024 / 1024:.2f} MB, {duration:.1f} seconds, 1280x720 at {FPS} fps; hours {start + 1}-{stop}")
         return
 
-    for method, title in METHODS:
-        csv_path = RESULTS / f"{method}_hourly.csv"
-        with csv_path.open(newline="") as fh:
-            rows = list(csv.DictReader(fh))
-        if len(rows) != 72:
-            raise ValueError(f"{csv_path.name}: expected 72 rows, found {len(rows)}")
-        frame_dir = FRAME_ROOT / method
-        frame_dir.mkdir(parents=True, exist_ok=True)
-        frame_index = 0
-        for i in range(72):
-            previous = rows[max(i - 1, 0)]
-            current = rows[i]
-            for subframe in range(3):
-                alpha = (subframe + 1) / 3.0 if i else 1.0
-                visual = dict(current)
-                for key in ("solar_elevation_deg", "solar_level", "met_nwp_cloud_fraction"):
-                    before, after = float(previous.get(key, 0) or 0), float(current.get(key, 0) or 0)
-                    visual[key] = before + (after - before) * alpha
-                visual["daylight"] = int(float(visual["solar_elevation_deg"]) > 0.0)
-                render_frame(rows, title, event, i, frame_dir / f"frame_{frame_index:04d}.png",
-                             visual_row=visual, ambient_phase=frame_index)
-                frame_index += 1
-        output = RESULTS / f"replay_{method}.mp4"
-        with imageio.get_writer(
-            output, fps=FPS, codec="libx264", quality=8, macro_block_size=None,
-            ffmpeg_params=["-pix_fmt", "yuv420p", "-movflags", "+faststart"],
-        ) as writer:
-            for i in range(frame_index):
-                frame = Image.open(frame_dir / f"frame_{i:04d}.png").convert("RGB")
-                writer.append_data(np.asarray(frame))
-        duration = frame_index / FPS
-        print(f"{output}: {output.stat().st_size / 1024 / 1024:.2f} MB, {duration:.0f} seconds, 1280x720 at {FPS} fps")
+    for method, (title, _) in SHOWCASE.items():
+        render_full_video(method, title, event)
+
+
+def render_full_video(method, title, event):
+    csv_path = RESULTS / f"{method}_hourly.csv"
+    with csv_path.open(newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    if len(rows) != 72:
+        raise ValueError(f"{csv_path.name}: expected 72 rows, found {len(rows)}")
+    frame_dir = FRAME_ROOT / method
+    frame_dir.mkdir(parents=True, exist_ok=True)
+    frame_index = 0
+    for i in range(72):
+        previous = rows[max(i - 1, 0)]
+        current = rows[i]
+        for subframe in range(3):
+            alpha = (subframe + 1) / 3.0 if i else 1.0
+            visual = dict(current)
+            for key in ("solar_elevation_deg", "solar_level", "met_nwp_cloud_fraction"):
+                before, after = float(previous.get(key, 0) or 0), float(current.get(key, 0) or 0)
+                visual[key] = before + (after - before) * alpha
+            visual["daylight"] = int(float(visual["solar_elevation_deg"]) > 0.0)
+            render_frame(rows, title, event, i, frame_dir / f"frame_{frame_index:04d}.png",
+                         visual_row=visual, ambient_phase=frame_index)
+            frame_index += 1
+    output = RESULTS / f"replay_{SHOWCASE[method][1]}.mp4"
+    with imageio.get_writer(
+        output, fps=FPS, codec="libx264", quality=8, macro_block_size=None,
+        ffmpeg_params=["-pix_fmt", "yuv420p", "-movflags", "+faststart"],
+    ) as writer:
+        for i in range(frame_index):
+            frame = Image.open(frame_dir / f"frame_{i:04d}.png").convert("RGB")
+            writer.append_data(np.asarray(frame))
+    duration = frame_index / FPS
+    print(f"{output}: {output.stat().st_size / 1024 / 1024:.2f} MB, {duration:.0f} seconds, 1280x720 at {FPS} fps")
 
 
 if __name__ == "__main__":

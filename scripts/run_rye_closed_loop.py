@@ -43,6 +43,8 @@ ENSEMBLE = 20
 REDUCED_SCENARIOS = 8
 DENOISE_STEPS = 20
 
+SYNTHETIC_SENSOR_DEMO = ("soc_spoof", 24, {"duration": 12, "offset_frac": 0.35})
+
 METHODS = [
     ("rule", StackSpec("stack", "Rule-based", "persistence", "rule", False)),
     ("mpc_copula", StackSpec("stack", "MPC + Copula", "copula", "mpc", False)),
@@ -151,8 +153,12 @@ def make_config(ds, start: int, seed: int = 7) -> Config:
 
 
 def simulate(ds, start: int, spec: StackSpec, cache: ForecastCache, steps: int,
-             seed: int = 7, injected_event: tuple[str, int, dict] | None = None) -> tuple[list[dict], float]:
+             seed: int = 7, injected_event: tuple[str, int, dict] | None = None,
+             *, tight_margin_window: int | None = None) -> tuple[list[dict], float]:
     cfg = make_config(ds, start, seed)
+    if tight_margin_window is not None:
+        cfg.control.attack_margin = "tight"
+        cfg.control.attack_window_steps = tight_margin_window
     sim = Simulation(cfg, dataset=ds, specs=[spec], forecast_cache=cache)
     if injected_event is not None:
         name, offset, params = injected_event
@@ -209,6 +215,11 @@ def simulate(ds, start: int, spec: StackSpec, cache: ForecastCache, steps: int,
             "plan_json": json.dumps(stack["plan"], separators=(",", ":"), default=json_default),
             "timing_json": json.dumps(stack["timing_ms"], separators=(",", ":"), default=json_default),
         }
+        if tight_margin_window is not None:
+            if injected_event is not None:
+                row["active_sensor_demo"] = any(e["name"] == injected_event[0] for e in payload["events"])
+            row["part3_window_hours"] = tight_margin_window * ds.dt_hours
+            row.update({k: v for k, v in stack["evaluation"].items() if k.startswith("part3_")})
         logs.append(row)
     return logs, time.perf_counter() - began
 
@@ -375,7 +386,7 @@ def main() -> None:
     synth_cache = ForecastCache()
     synth_rows, synth_wall = simulate(
         synth_ds, synth_start, synth_spec, synth_cache, EVENT_HOURS,
-        injected_event=("soc_spoof", 24, {"duration": 12, "offset_frac": 0.35}),
+        injected_event=SYNTHETIC_SENSOR_DEMO,
     )
     synth_summary = summarize(synth_spec.label, synth_rows, synth_wall, synth_ds.dt_hours)
     synth_summary.update({"dataset": "synthetic only", "sensor_event": "soc_spoof at +24h for 12h"})

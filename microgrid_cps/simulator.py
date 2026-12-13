@@ -195,6 +195,12 @@ class Stack:
             ),
             "cbf_infeasible": self.safety is not None and report.constraint_slack_kw > 1e-6,
         }
+        if delta > 0 and self.safety is not None:
+            evaluation["part3_sensor_pre_kwh"] = measurement.soc_kwh
+            evaluation["part3_true_energy_pre_kwh"] = true_soc_before
+            evaluation["part3_estimated_tight_pre_kwh"] = report.margin_kwh
+            evaluation["part3_true_physical_pre_kwh"] = true_soc_before - report.required_kwh
+            evaluation["part3_hidden_violation"] = report.margin_kwh >= 0 and true_soc_before < report.required_kwh
         timings = {
             "diffusion_inference_ms": round(forecast_ms, 3),
             "scenario_reduction_ms": round(reduction_ms, 3),
